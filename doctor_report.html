@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Doctor Upload - AI Lung Cancer Analysis</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <h1>👨‍⚕️ Doctor Image Upload & Analysis</h1>
+        <p>Upload CT Scan or Histopathology Image for AI Analysis</p>
+    </header>
+
+    <div class="content-container">
+        <h2>1. Upload Image for New Patient Analysis</h2>
+        
+        <!-- Server Status -->
+        <div id="server-status" class="status-box">
+            <p>🔄 Checking server connection...</p>
+        </div>
+
+        <form class="upload-form" id="analysis-form">
+            <div class="form-group">
+                <label for="patient-name">Patient Name/ID:</label>
+                <input type="text" id="patient-name" name="patient-name" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="image-type">Select Image Type:</label>
+                <select id="image-type" name="image-type" required>
+                    <option value="" disabled selected>-- Select Type --</option>
+                    <option value="ct-scan">CT Scan</option>
+                    <option value="histopathology">Histopathology Image</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="lung-image">Upload Image File (CT Scan OR Histopathology):</label>
+                <input type="file" id="lung-image" name="lung-image" accept=".jpg, .jpeg, .png, .dcm" required>
+                <small>Accepted formats: JPG, PNG (for both), DICOM (.dcm for CT Scan)</small>
+            </div>
+            
+            <button type="submit" class="submit-button" id="submit-btn">Submit for AI Analysis</button>
+        </form>
+
+        <!-- Loading and Status Messages -->
+        <div id="loading-container" class="loading-container" style="display:none;">
+            <div class="spinner"></div>
+            <p>Processing image... This may take a moment.</p>
+        </div>
+
+        <!-- Analysis Results -->
+        <div id="results-container" class="results-container" style="display:none;">
+            <h2>📊 AI Analysis Results</h2>
+            <div id="results-content"></div>
+        </div>
+
+        <!-- Error Messages -->
+        <div id="error-container" class="error-container" style="display:none;">
+            <h3>❌ Error</h3>
+            <p id="error-message"></p>
+            <button onclick="clearError()" class="close-button">Dismiss</button>
+        </div>
+
+        <hr>
+
+        <h2>2. Model Information</h2>
+        <div id="model-info" class="model-info-box">
+            <p>Loading model information...</p>
+        </div>
+
+        <button onclick="window.location.href='index.html';" class="back-button">Logout</button>
+    </div>
+
+    <script>
+        const API_URL = 'http://localhost:5000';
+
+        // Check server connection on page load
+        document.addEventListener('DOMContentLoaded', function() {
+            checkServerConnection();
+            loadModelInfo();
+        });
+
+        function checkServerConnection() {
+            fetch(`${API_URL}/health`)
+                .then(response => response.json())
+                .then(data => {
+                    const statusBox = document.getElementById('server-status');
+                    statusBox.innerHTML = '<p style="color: green;">✅ Server connected and ready</p>';
+                    statusBox.style.backgroundColor = '#e8f5e9';
+                })
+                .catch(error => {
+                    const statusBox = document.getElementById('server-status');
+                    statusBox.innerHTML = '<p style="color: red;">❌ Cannot connect to server. Make sure the backend is running on port 5000.</p>';
+                    statusBox.style.backgroundColor = '#ffebee';
+                    console.error('Server connection error:', error);
+                });
+        }
+
+        function loadModelInfo() {
+            fetch(`${API_URL}/model-info`)
+                .then(response => response.json())
+                .then(data => {
+                    let html = '<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">';
+                    
+                    // CT Scan model info
+                    const ctStatus = data.ct_scan.loaded ? '✅ Loaded' : '⚠️ Not Loaded (Using Simulated Results)';
+                    html += `
+                        <div class="model-card">
+                            <h3>${data.ct_scan.name}</h3>
+                            <p><strong>Status:</strong> ${ctStatus}</p>
+                            <p><strong>Classes:</strong> ${data.ct_scan.classes ? data.ct_scan.classes.join(', ') : 'N/A'}</p>
+                            <p><strong>Description:</strong> ${data.ct_scan.description}</p>
+                        </div>
+                    `;
+                    
+                    // Histopathology model info
+                    const histoStatus = data.histopathology.loaded ? '✅ Loaded' : '⚠️ Not Loaded (Using Simulated Results)';
+                    html += `
+                        <div class="model-card">
+                            <h3>${data.histopathology.name}</h3>
+                            <p><strong>Status:</strong> ${histoStatus}</p>
+                            <p><strong>Classes:</strong> ${data.histopathology.classes ? data.histopathology.classes.join(', ') : 'N/A'}</p>
+                            <p><strong>Description:</strong> ${data.histopathology.description}</p>
+                        </div>
+                    `;
+                    
+                    html += '</div>';
+                    document.getElementById('model-info').innerHTML = html;
+                })
+                .catch(error => {
+                    console.error('Error loading model info:', error);
+                    document.getElementById('model-info').innerHTML = '<p style="color: red;">Could not load model information</p>';
+                });
+        }
+
+        // Form submission
+        document.getElementById('analysis-form').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            const patientName = document.getElementById('patient-name').value;
+            const imageType = document.getElementById('image-type').value;
+            const imageFile = document.getElementById('lung-image').files[0];
+            
+            if (!imageFile) {
+                showError('Please select an image file');
+                return;
+            }
+            
+            // Create FormData
+            const formData = new FormData();
+            formData.append('patient-name', patientName);
+            formData.append('image-type', imageType);
+            formData.append('lung-image', imageFile);
+            
+            // Show loading
+            document.getElementById('loading-container').style.display = 'block';
+            document.getElementById('results-container').style.display = 'none';
+            document.getElementById('error-container').style.display = 'none';
+            
+            try {
+                const response = await fetch(`${API_URL}/analyze`, {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const data = await response.json();
+                
+                if (data.status === 'success' || data.status === 'warning') {
+                    displayResults(data, imageType);
+                } else {
+                    showError(data.message || 'Analysis failed');
+                }
+            } catch (error) {
+                showError(`Error: ${error.message}. Make sure the backend server is running.`);
+            } finally {
+                document.getElementById('loading-container').style.display = 'none';
+            }
+        });
+
+        function displayResults(data, imageType) {
+            const resultsContent = document.getElementById('results-content');
+            
+            // Build probability chart
+            let probHtml = '<h4>Prediction Confidence:</h4><ul>';
+            for (const [label, prob] of Object.entries(data.probabilities)) {
+                const percentage = (prob * 100).toFixed(2);
+                const barWidth = prob * 100;
+                probHtml += `
+                    <li>
+                        <strong>${label.replace(/_/g, ' ')}:</strong> ${percentage}%
+                        <div class="progress-bar">
+                            <div class="progress-fill" style="width: ${barWidth}%"></div>
+                        </div>
+                    </li>
+                `;
+            }
+            probHtml += '</ul>';
+            
+            // Color code based on severity
+            let severityColor = 'green';
+            if (data.severity === 'High') severityColor = 'red';
+            else if (data.severity === 'Medium') severityColor = 'orange';
+            
+            const html = `
+                <div class="result-card">
+                    <div class="result-header">
+                        <h3>Patient: ${data.patient_name}</h3>
+                        <p><small>${new Date(data.timestamp).toLocaleString()}</small></p>
+                    </div>
+                    
+                    <div class="result-item">
+                        <strong>Image Type:</strong> ${data.image_type === 'ct-scan' ? 'CT Scan' : 'Histopathology'}
+                    </div>
+                    
+                    <div class="result-item highlight">
+                        <strong>Primary Diagnosis:</strong>
+                        <span class="diagnosis-badge" style="background-color: ${severityColor}">
+                            ${data.prediction.replace(/_/g, ' ').toUpperCase()}
+                        </span>
+                    </div>
+                    
+                    <div class="result-item">
+                        <strong>Confidence Level:</strong>
+                        <span class="confidence-score">${(data.confidence * 100).toFixed(2)}%</span>
+                    </div>
+                    
+                    <div class="result-item">
+                        <strong>Risk Severity:</strong>
+                        <span class="severity-badge" style="background-color: ${severityColor}">
+                            ${data.severity}
+                        </span>
+                    </div>
+                    
+                    ${probHtml}
+                    
+                    <p style="margin-top: 20px; font-size: 0.9em; color: #666; font-style: italic;">
+                        <strong>⚠️ Disclaimer:</strong> This is an AI-assisted analysis. Please consult with a medical professional for definitive diagnosis.
+                    </p>
+                </div>
+            `;
+            
+            resultsContent.innerHTML = html;
+            document.getElementById('results-container').style.display = 'block';
+        }
+
+        function showError(message) {
+            document.getElementById('error-message').textContent = message;
+            document.getElementById('error-container').style.display = 'block';
+        }
+
+        function clearError() {
+            document.getElementById('error-container').style.display = 'none';
+        }
+    </script>
+</body>
+</html>

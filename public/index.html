@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lung Cancer AI - Medical Image Analysis</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <h1>🫁 Lung Cancer AI Detection</h1>
+        <p>Advanced Medical Image Analysis System</p>
+    </header>
+
+    <div class="content-container">
+        <h2>Image Analysis</h2>
+        
+        <!-- Server Status -->
+        <div id="server-status" class="status-box">
+            <p>🔄 Checking server connection...</p>
+        </div>
+
+        <!-- Model Info -->
+        <div id="model-info" class="model-info"></div>
+
+        <!-- Upload Form -->
+        <form class="upload-form" id="analysis-form">
+            <div class="form-group">
+                <label for="patient-name">Patient Name/ID:</label>
+                <input type="text" id="patient-name" name="patient-name" placeholder="Enter patient identifier">
+            </div>
+            
+            <div class="form-group">
+                <label for="image-type">Image Type:</label>
+                <select id="image-type" name="image-type" required>
+                    <option value="" disabled selected>Select image type...</option>
+                    <option value="histopathology">Histopathology</option>
+                    <option value="ct-scan">CT Scan</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="lung-image">Upload Medical Image:</label>
+                <div class="file-input-wrapper">
+                    <input type="file" id="lung-image" name="lung-image" accept=".jpg,.jpeg,.png" required>
+                    <span>Choose image (JPG, PNG)</span>
+                </div>
+            </div>
+            
+            <button type="submit" class="submit-button">Analyze Image</button>
+        </form>
+
+        <!-- Loading State -->
+        <div id="loading-container" class="loading-container" style="display:none;">
+            <div class="spinner"></div>
+            <p>Analyzing image...</p>
+        </div>
+
+        <!-- Error Messages -->
+        <div id="error-container" class="error-container" style="display:none;">
+            <h3>❌ Error</h3>
+            <p id="error-message"></p>
+        </div>
+
+        <!-- Results Display -->
+        <div id="results-container" class="results-container" style="display:none;">
+            <div id="results-content"></div>
+        </div>
+
+        <!-- History Section -->
+        <div id="history-section" class="history-section">
+            <h3>Recent Analyses</h3>
+            <div id="history-list" class="history-list"></div>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = window.location.origin === 'http://localhost:5000' 
+            ? 'http://localhost:5000'
+            : window.location.origin;
+
+        let analysisHistory = JSON.parse(localStorage.getItem('analysisHistory')) || [];
+
+        // Check server status on load
+        window.addEventListener('DOMContentLoaded', () => {
+            checkServerStatus();
+            loadModelInfo();
+            displayHistory();
+        });
+
+        async function checkServerStatus() {
+            try {
+                const response = await fetch(`${API_URL}/health`);
+                const data = await response.json();
+                updateServerStatus(data);
+            } catch (error) {
+                updateServerStatus({ error: true });
+            }
+        }
+
+        function updateServerStatus(data) {
+            const statusDiv = document.getElementById('server-status');
+            if (data.error) {
+                statusDiv.innerHTML = `<p>⚠️ Server unavailable. Using offline mode.</p>`;
+                statusDiv.className = 'status-box error';
+            } else {
+                statusDiv.innerHTML = `<p>✅ Server connected | TensorFlow: ${data.tensorflow_available ? '✅' : '⚠️'} | Models: ${data.histo_model_loaded ? '✅' : '⏳'}</p>`;
+                statusDiv.className = 'status-box success';
+            }
+        }
+
+        async function loadModelInfo() {
+            try {
+                const response = await fetch(`${API_URL}/model-info`);
+                const data = await response.json();
+                displayModelInfo(data);
+            } catch (error) {
+                console.error('Error loading model info:', error);
+            }
+        }
+
+        function displayModelInfo(data) {
+            const modelDiv = document.getElementById('model-info');
+            let html = '<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">';
+            
+            // Histopathology model
+            const histoStatus = data.histopathology.loaded ? '✅ Loaded' : '⏳ Loading';
+            html += `
+                <div class="model-card">
+                    <h3>${data.histopathology.name}</h3>
+                    <p><strong>Status:</strong> ${histoStatus}</p>
+                    <p><strong>Classes:</strong> ${data.histopathology.classes.join(', ')}</p>
+                </div>
+            `;
+            
+            // CT scan model
+            const ctStatus = data.ct_scan.loaded ? '✅ Loaded' : '⏳ Not Available';
+            html += `
+                <div class="model-card">
+                    <h3>${data.ct_scan.name}</h3>
+                    <p><strong>Status:</strong> ${ctStatus}</p>
+                    <p><strong>Classes:</strong> ${data.ct_scan.classes.join(', ')}</p>
+                </div>
+            `;
+            
+            html += '</div>';
+            modelDiv.innerHTML = html;
+        }
+
+        document.getElementById('analysis-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const patientName = document.getElementById('patient-name').value;
+            const imageType = document.getElementById('image-type').value;
+            const imageFile = document.getElementById('lung-image').files[0];
+            
+            if (!imageFile) {
+                showError('Please select an image file');
+                return;
+            }
+            
+            const formData = new FormData();
+            formData.append('patient-name', patientName || 'Anonymous');
+            formData.append('image-type', imageType);
+            formData.append('lung-image', imageFile);
+            
+            document.getElementById('loading-container').style.display = 'block';
+            document.getElementById('results-container').style.display = 'none';
+            document.getElementById('error-container').style.display = 'none';
+            
+            try {
+                const response = await fetch(`${API_URL}/analyze`, {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const data = await response.json();
+                
+                if (data.status === 'success') {
+                    displayResults(data, imageType);
+                    saveToHistory(data);
+                } else {
+                    showError(data.message || data.error || 'Analysis failed');
+                }
+            } catch (error) {
+                showError(`Error: ${error.message}`);
+            } finally {
+                document.getElementById('loading-container').style.display = 'none';
+            }
+        });
+
+        function displayResults(data, imageType) {
+            const resultsContent = document.getElementById('results-content');
+            
+            let probHtml = '<h4>Prediction Confidence:</h4><ul>';
+            for (const [label, prob] of Object.entries(data.probabilities)) {
+                const percentage = (prob * 100).toFixed(2);
+                const barWidth = prob * 100;
+                probHtml += `
+                    <li>
+                        <strong>${label.replace(/_/g, ' ')}:</strong> ${percentage}%
+                        <div class="progress-bar">
+                            <div class="progress-fill" style="width: ${barWidth}%"></div>
+                        </div>
+                    </li>
+                `;
+            }
+            probHtml += '</ul>';
+            
+            let severityColor = 'green';
+            if (data.severity === 'High') severityColor = 'red';
+            else if (data.severity === 'Medium') severityColor = 'orange';
+            
+            const html = `
+                <div class="result-card">
+                    <div class="result-header">
+                        <h3>Patient: ${data.patient_name}</h3>
+                        <p><small>${new Date(data.timestamp).toLocaleString()}</small></p>
+                    </div>
+                    
+                    <div class="result-item highlight">
+                        <strong>Primary Diagnosis:</strong>
+                        <span class="diagnosis-badge" style="background-color: ${severityColor}">
+                            ${data.prediction.toUpperCase()}
+                        </span>
+                    </div>
+                    
+                    <div class="result-item">
+                        <strong>Confidence Level:</strong>
+                        <span class="confidence-score">${(data.confidence * 100).toFixed(2)}%</span>
+                    </div>
+                    
+                    <div class="result-item">
+                        <strong>Risk Severity:</strong>
+                        <span class="severity-badge" style="background-color: ${severityColor}">
+                            ${data.severity}
+                        </span>
+                    </div>
+                    
+                    <div class="result-item">
+                        <strong>Image Type:</strong> ${data.image_type.replace('-', ' ').toUpperCase()}
+                    </div>
+                    
+                    ${probHtml}
+                    
+                    <div class="result-item">
+                        <strong>Model Status:</strong> ${data.models_used}
+                    </div>
+                </div>
+            `;
+            
+            resultsContent.innerHTML = html;
+            document.getElementById('results-container').style.display = 'block';
+        }
+
+        function showError(message) {
+            document.getElementById('error-message').textContent = message;
+            document.getElementById('error-container').style.display = 'block';
+        }
+
+        function saveToHistory(result) {
+            analysisHistory.unshift({
+                ...result,
+                id: Date.now()
+            });
+            if (analysisHistory.length > 10) analysisHistory.pop();
+            localStorage.setItem('analysisHistory', JSON.stringify(analysisHistory));
+            displayHistory();
+        }
+
+        function displayHistory() {
+            const historyList = document.getElementById('history-list');
+            if (analysisHistory.length === 0) {
+                historyList.innerHTML = '<p>No analyses yet</p>';
+                return;
+            }
+            
+            let html = '';
+            analysisHistory.forEach(item => {
+                html += `
+                    <div class="history-item">
+                        <strong>${item.patient_name}</strong>
+                        <span>${item.prediction} (${(item.confidence * 100).toFixed(0)}%)</span>
+                        <small>${new Date(item.timestamp).toLocaleString()}</small>
+                    </div>
+                `;
+            });
+            historyList.innerHTML = html;
+        }
+
+        // Periodic status check
+        setInterval(checkServerStatus, 30000);
+    </script>
+</body>
+</html>
